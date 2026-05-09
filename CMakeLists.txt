@@ -1,13 +1,12 @@
 # Copyright (c) 2026 Thermoquad
 # SPDX-License-Identifier: Apache-2.0
 #
-# CYW43439 BT shared-bus module: patches WHD for concurrent WiFi+BT
-# and provides Pico SDK BT-aware firmware blobs.
+# CYW43439 BT shared-bus module: patches WHD for concurrent WiFi+BT,
+# provides Pico SDK BT-aware firmware blobs, and compiles the BT HCI
+# driver. Works with stock Zephyr — no Zephyr fork required.
 #
-# At configure time, this module copies patched WHD source files and
-# Pico SDK firmware blobs over the originals in hal_infineon's source
-# tree. hal_infineon's CMakeLists.txt then compiles the patched files
-# normally. All patches are gated by CONFIG_BT_CYW43_SBUS.
+# At configure time, patched WHD source files and firmware blobs are
+# copied over the originals in hal_infineon's source tree.
 
 if(CONFIG_ZEPHYR_CYW43_BT)
 
@@ -48,4 +47,24 @@ if(CONFIG_ZEPHYR_CYW43_BT)
       ${hal_wifi_dir}/WHD/COMPONENT_WIFI5/resources/nvram/COMPONENT_43439/COMPONENT_MURATA-1YN/cyfmac43439-1YN.txt)
   endif()
 
+endif()
+
+# --- BT HCI shared-bus driver ---
+if(CONFIG_BT_CYW43_SBUS)
+  zephyr_library()
+
+  zephyr_library_sources(
+    ${CMAKE_CURRENT_LIST_DIR}/drivers/bluetooth/hci/hci_cyw43_sbus.c
+    ${CMAKE_CURRENT_LIST_DIR}/drivers/bluetooth/hci/bt_fw_controller.c
+  )
+
+  # Generate BT firmware include from Pico SDK HCD blob
+  set(blob_hcd_file ${CMAKE_CURRENT_LIST_DIR}/firmware/43439/bt_firmware_pico.hcd)
+  set(blob_gen_inc_file ${ZEPHYR_BINARY_DIR}/include/generated/bt_firmware.hcd.inc)
+
+  if(EXISTS ${blob_hcd_file})
+    generate_inc_file_for_target(app ${blob_hcd_file} ${blob_gen_inc_file})
+  else()
+    message(WARNING "BT firmware HCD file not found: ${blob_hcd_file}")
+  endif()
 endif()

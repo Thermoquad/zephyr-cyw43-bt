@@ -3,7 +3,6 @@
 
 config ZEPHYR_CYW43_BT
 	bool "CYW43439 BT shared-bus patches and Pico SDK firmware"
-	depends on BT_CYW43_SBUS
 	depends on WIFI_AIROC
 	help
 	  Patches WHD bus functions for safe concurrent WiFi+BT access on
@@ -13,7 +12,28 @@ config ZEPHYR_CYW43_BT
 	  When enabled, this module replaces three WHD source files with
 	  patched versions that add backplane mutex serialization and
 	  interrupt mask protection. It also substitutes the WiFi firmware
-	  and CLM blobs with BT-aware versions from the Pico SDK.
+	  and CLM blobs with BT-aware versions from the Pico SDK, and
+	  compiles the BT HCI shared-bus driver.
+
+config BT_CYW43_SBUS
+	bool "CYW43xxx Bluetooth over shared SPI backplane"
+	default y
+	depends on DT_HAS_INFINEON_CYW43_BT_HCI_SBUS_ENABLED
+	depends on ZEPHYR_CYW43_BT
+	select BT_HAS_HCI_VS
+	select BT_HCI_SETUP
+	help
+	  Bluetooth HCI driver for CYW43xxx using the shared SPI backplane
+	  transport via WHD. Used on boards where BT UART is not routed to
+	  the host (Raspberry Pi Pico W/2W, Murata RM2).
+
+config BT_CYW43_SBUS_INIT_PRIORITY
+	int "CYW43 shared-bus BT HCI init priority"
+	depends on BT_CYW43_SBUS
+	default 82
+	help
+	  CYW43 shared-bus BT HCI initialization priority. Must be
+	  higher than the WiFi driver initialization priority.
 
 config ZEPHYR_CYW43_BT_PICO_W_NVRAM
 	bool "Use Pico W/2W NVRAM (RM2 module)"

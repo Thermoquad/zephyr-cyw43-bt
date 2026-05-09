@@ -1,0 +1,29 @@
+# Copyright (c) 2026 Thermoquad
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+    Infineon CYW43xxx Bluetooth HCI over shared SPI backplane.
+
+    Used on boards where BT UART pins are not routed to the host MCU
+    (e.g., Raspberry Pi Pico W/2W, Murata RM2 module). BT HCI traffic
+    goes over the same SPI bus as WiFi via shared-memory circular buffers
+    in the CYW43439 internal RAM, accessed through WHD backplane functions.
+
+    Must be a child node of an infineon,airoc-wifi node.
+
+    Example:
+
+      airoc-wifi@0 {
+          compatible = "infineon,airoc-wifi";
+          /* ... WiFi properties ... */
+
+          bt_hci: bt-hci {
+              compatible = "infineon,cyw43-bt-hci-sbus";
+              status = "okay";
+          };
+      };
+
+compatible: "infineon,cyw43-bt-hci-sbus"
+
+include: [bt-hci.yaml]

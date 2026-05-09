@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Thermoquad
+# SPDX-License-Identifier: Apache-2.0
+
+config ZEPHYR_CYW43_BT
+	bool "CYW43439 BT shared-bus patches and Pico SDK firmware"
+	depends on BT_CYW43_SBUS
+	depends on WIFI_AIROC
+	help
+	  Patches WHD bus functions for safe concurrent WiFi+BT access on
+	  CYW43439 and provides Pico SDK BT-aware firmware blobs. Required
+	  for Bluetooth on Raspberry Pi Pico W/2W in Zephyr.
+
+	  When enabled, this module replaces three WHD source files with
+	  patched versions that add backplane mutex serialization and
+	  interrupt mask protection. It also substitutes the WiFi firmware
+	  and CLM blobs with BT-aware versions from the Pico SDK.
+
+config ZEPHYR_CYW43_BT_PICO_W_NVRAM
+	bool "Use Pico W/2W NVRAM (RM2 module)"
+	default y
+	depends on ZEPHYR_CYW43_BT
+	depends on BOARD_RPI_PICO2_RP2350A_M33_W || BOARD_RPI_PICO_W
+	help
+	  Replace MURATA-1YN NVRAM with Pico SDK NVRAM for the RM2 module
+	  used on Raspberry Pi Pico W/2W. Includes correct RF calibration,
+	  btc_mode=1, and muxenab=0x100 for RM2 pin routing.

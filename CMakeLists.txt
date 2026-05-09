@@ -5,47 +5,93 @@
 # provides Pico SDK BT-aware firmware blobs, and compiles the BT HCI
 # driver. Works with stock Zephyr — no Zephyr fork required.
 #
-# At configure time, patched WHD source files and firmware blobs are
-# copied over the originals in hal_infineon's source tree.
+# This module processes before hal_infineon (west manifest order), so
+# cmake_language(DEFER) is used to patch the WHD library target after
+# it exists. No files in hal_infineon are modified on disk.
 
 if(CONFIG_ZEPHYR_CYW43_BT)
 
-  set(MODULE_DIR ${CMAKE_CURRENT_LIST_DIR})
-  set(hal_wifi_dir ${ZEPHYR_HAL_INFINEON_MODULE_DIR}/whd-expansion)
-  set(hal_blobs_dir ${ZEPHYR_HAL_INFINEON_MODULE_DIR}/zephyr/blobs/img/whd/resources)
+  # Cache paths for the deferred function
+  set(_CYW43_BT_MODULE_DIR ${CMAKE_CURRENT_LIST_DIR} CACHE INTERNAL "")
+  set(_CYW43_BT_HAL_DIR ${ZEPHYR_HAL_INFINEON_MODULE_DIR} CACHE INTERNAL "")
 
-  # --- Patch WHD source files ---
-  file(COPY_FILE
-    ${MODULE_DIR}/whd/patches/whd_bus_common.c
-    ${hal_wifi_dir}/WHD/COMMON/src/whd_bus_common.c)
+  function(_cyw43_bt_patch_whd)
+    set(mod ${_CYW43_BT_MODULE_DIR})
+    set(hal ${_CYW43_BT_HAL_DIR}/whd-expansion)
 
-  file(COPY_FILE
-    ${MODULE_DIR}/whd/patches/whd_bus_spi_protocol.c
-    ${hal_wifi_dir}/WHD/COMPONENT_WIFI5/src/bus_protocols/whd_bus_spi_protocol.c)
+    # The WHD sources land in whichever library ZEPHYR_CURRENT_LIBRARY
+    # pointed to when whd-expansion/CMakeLists.txt ran. Scan to find it.
+    set(_whd_test_src ${hal}/WHD/COMMON/src/whd_bus_common.c)
+    set(_whd_lib "")
+    foreach(_dir ${CMAKE_SOURCE_DIR} ${ZEPHYR_BASE})
+      get_property(_targets DIRECTORY ${_dir} PROPERTY BUILDSYSTEM_TARGETS)
+      foreach(_tgt ${_targets})
+        get_target_property(_type ${_tgt} TYPE)
+        if(_type STREQUAL "STATIC_LIBRARY")
+          get_target_property(_srcs ${_tgt} SOURCES)
+          if(_srcs)
+            list(FIND _srcs ${_whd_test_src} _idx)
+            if(NOT _idx EQUAL -1)
+              set(_whd_lib ${_tgt})
+              break()
+            endif()
+          endif()
+        endif()
+      endforeach()
+      if(_whd_lib)
+        break()
+      endif()
+    endforeach()
 
-  file(COPY_FILE
-    ${MODULE_DIR}/whd/patches/whd_chip.c
-    ${hal_wifi_dir}/WHD/COMPONENT_WIFI5/src/whd_chip.c)
+    if(NOT _whd_lib)
+      message(FATAL_ERROR "CYW43-BT: Could not find library containing WHD sources")
+    endif()
 
-  # --- Firmware blobs (Pico SDK BT-aware) ---
-  file(COPY_FILE
-    ${MODULE_DIR}/firmware/43439/43439A0-pico-sdk.bin
-    ${hal_blobs_dir}/firmware/COMPONENT_43439/43439A0.bin)
+    # --- Replace 3 WHD sources ---
+    get_target_property(_srcs ${_whd_lib} SOURCES)
+    list(REMOVE_ITEM _srcs
+      ${hal}/WHD/COMMON/src/whd_bus_common.c
+      ${hal}/WHD/COMPONENT_WIFI5/src/whd_chip.c
+      ${hal}/WHD/COMPONENT_WIFI5/src/bus_protocols/whd_bus_spi_protocol.c
+    )
+    set_property(TARGET ${_whd_lib} PROPERTY SOURCES ${_srcs})
+    target_sources(${_whd_lib} PRIVATE
+      ${mod}/whd/patches/whd_bus_common.c
+      ${mod}/whd/patches/whd_bus_spi_protocol.c
+      ${mod}/whd/patches/whd_chip.c
+    )
 
-  file(COPY_FILE
-    ${MODULE_DIR}/firmware/43439/43439A0-pico-sdk.clm_blob
-    ${hal_blobs_dir}/clm/COMPONENT_43439/COMPONENT_MURATA-1YN/43439A0.clm_blob)
+    # --- Override firmware/CLM/NVRAM compile definitions ---
+    get_target_property(_defs zephyr_interface INTERFACE_COMPILE_DEFINITIONS)
+    list(FILTER _defs EXCLUDE REGEX "^FW_IMAGE_NAME=")
+    list(FILTER _defs EXCLUDE REGEX "^FW_IMAGE_SIZE=")
+    list(FILTER _defs EXCLUDE REGEX "^CLM_IMAGE_NAME=")
+    list(FILTER _defs EXCLUDE REGEX "^CLM_IMAGE_SIZE=")
+    list(FILTER _defs EXCLUDE REGEX "^NVRAM_IMAGE_NAME=")
+    list(FILTER _defs EXCLUDE REGEX "^NVRAM_IMAGE_SIZE=")
+    set_property(TARGET zephyr_interface PROPERTY INTERFACE_COMPILE_DEFINITIONS ${_defs})
 
-  file(COPY_FILE
-    ${MODULE_DIR}/firmware/43439/43439A0-pico-sdk.clm_blob
-    ${hal_blobs_dir}/clm/COMPONENT_43439/COMPONENT_CYW943439M2IPA1/43439A0.clm_blob)
+    set(_fw ${mod}/firmware/43439/43439A0-pico-sdk.bin)
+    set(_clm ${mod}/firmware/43439/43439A0-pico-sdk.clm_blob)
+    if(CONFIG_ZEPHYR_CYW43_BT_PICO_W_NVRAM)
+      set(_nvram ${mod}/nvram/43439/cyfmac43439-pico-w.txt)
+    else()
+      set(_nvram ${hal}/WHD/COMPONENT_WIFI5/resources/nvram/COMPONENT_43439/COMPONENT_MURATA-1YN/cyfmac43439-1YN.txt)
+    endif()
 
-  # --- NVRAM override for Pico W/2W ---
-  if(CONFIG_ZEPHYR_CYW43_BT_PICO_W_NVRAM)
-    file(COPY_FILE
-      ${MODULE_DIR}/nvram/43439/cyfmac43439-pico-w.txt
-      ${hal_wifi_dir}/WHD/COMPONENT_WIFI5/resources/nvram/COMPONENT_43439/COMPONENT_MURATA-1YN/cyfmac43439-1YN.txt)
-  endif()
+    file(SIZE ${_fw} _fw_size)
+    file(SIZE ${_clm} _clm_size)
+    file(SIZE ${_nvram} _nvram_size)
+
+    zephyr_compile_definitions(FW_IMAGE_NAME="${_fw}")
+    zephyr_compile_definitions(FW_IMAGE_SIZE=${_fw_size})
+    zephyr_compile_definitions(CLM_IMAGE_NAME="${_clm}")
+    zephyr_compile_definitions(CLM_IMAGE_SIZE=${_clm_size})
+    zephyr_compile_definitions(NVRAM_IMAGE_NAME="${_nvram}")
+    zephyr_compile_definitions(NVRAM_IMAGE_SIZE=${_nvram_size})
+  endfunction()
+
+  cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL _cyw43_bt_patch_whd)
 
 endif()
 
@@ -58,7 +104,6 @@ if(CONFIG_BT_CYW43_SBUS)
     ${CMAKE_CURRENT_LIST_DIR}/drivers/bluetooth/hci/bt_fw_controller.c
   )
 
-  # Generate BT firmware include from Pico SDK HCD blob
   set(blob_hcd_file ${CMAKE_CURRENT_LIST_DIR}/firmware/43439/bt_firmware_pico.hcd)
   set(blob_gen_inc_file ${ZEPHYR_BINARY_DIR}/include/generated/bt_firmware.hcd.inc)
 

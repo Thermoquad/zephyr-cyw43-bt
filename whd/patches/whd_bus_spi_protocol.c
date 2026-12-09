@@ -486,6 +486,23 @@ uint32_t whd_bus_spi_packet_available_to_read(whd_driver_t whd_driver)
         goto return_with_error;
     }
 
+#ifdef CONFIG_BT_CYW43_SBUS
+    if ( (I_HMB_FC_CHANGE & int_status) != 0 )
+    {
+        whd_bt_dev_t btdev = whd_driver->bt_dev;
+
+        if (whd_bus_spi_write_backplane_value(whd_driver, (uint32_t)SDIO_INT_STATUS(whd_driver), (uint8_t)4,
+                                              I_HMB_FC_CHANGE) != WHD_SUCCESS)
+        {
+            WPRINT_WHD_ERROR( ("%s: Error clearing BT interrupt status\n", __FUNCTION__) );
+        }
+        if (btdev && btdev->bt_int_cb)
+        {
+            btdev->bt_int_cb(btdev->bt_data);
+        }
+    }
+#endif
+
     if ( (HOSTINTMASK & int_status) != 0 )
     {
         if (whd_bus_spi_write_backplane_value(whd_driver, (uint32_t)SDIO_INT_STATUS(whd_driver), (uint8_t)4,

@@ -87,7 +87,7 @@ LOG_MODULE_REGISTER(cyw43_sbus, CONFIG_BT_HCI_DRIVER_LOG_LEVEL);
 #define BT_AWAKE_POLL_INTERVAL_MS	1
 #define BT_AWAKE_POLL_COUNT		300
 #define RX_POLL_INTERVAL_MS		10
-#define RX_POLL_IDLE_MS			50
+#define RX_POLL_IDLE_MS			10
 
 /* Circular buffer helpers */
 #define CIRC_BUF_CNT(in, out)		(((in) - (out)) & (BTSDIO_FWBUF_SIZE - 1))
@@ -920,52 +920,54 @@ static void cyw43_sbus_rx_thread(void *p1, void *p2, void *p3)
 
 		sbus_clear_bt_intr(data);
 
-		err = sbus_hci_read(data, rx_buf, sizeof(rx_buf), &rx_len);
-		if (err) {
-			LOG_ERR("RX read error: %d", err);
-			continue;
+		while (data->running && !atomic_get(&data->rx_paused)) {
+			err = sbus_hci_read(data, rx_buf, sizeof(rx_buf), &rx_len);
+			if (err) {
+				LOG_ERR("RX read error: %d", err);
+				break;
+			}
+
+			if (rx_len == 0) {
+				break;
+			}
+
+			/* rx_buf[3] is the HCI packet type */
+			uint8_t pkt_type = rx_buf[3];
+			uint8_t *pkt_data = rx_buf + 4;
+			uint32_t pkt_len = rx_len - 4;
+			struct net_buf *buf;
+
+			switch (pkt_type) {
+			case BT_HCI_H4_EVT:
+				buf = bt_buf_get_evt(pkt_data[0], false, K_NO_WAIT);
+				break;
+			case BT_HCI_H4_ACL:
+				buf = bt_buf_get_rx(BT_BUF_ACL_IN, K_NO_WAIT);
+				break;
+			case BT_HCI_H4_ISO:
+				buf = bt_buf_get_rx(BT_BUF_ISO_IN, K_NO_WAIT);
+				break;
+			default:
+				LOG_WRN("Unknown HCI type: 0x%02x", pkt_type);
+				continue;
+			}
+
+			if (!buf) {
+				LOG_ERR("Failed to allocate RX buffer (type 0x%02x)",
+					pkt_type);
+				continue;
+			}
+
+			if (net_buf_tailroom(buf) < pkt_len) {
+				LOG_ERR("RX buffer too small: %u < %u",
+					net_buf_tailroom(buf), pkt_len);
+				net_buf_unref(buf);
+				continue;
+			}
+
+			net_buf_add_mem(buf, pkt_data, pkt_len);
+			data->recv(dev, buf);
 		}
-
-		if (rx_len == 0) {
-			continue;
-		}
-
-		/* rx_buf[3] is the HCI packet type */
-		uint8_t pkt_type = rx_buf[3];
-		uint8_t *pkt_data = rx_buf + 4;
-		uint32_t pkt_len = rx_len - 4;
-		struct net_buf *buf;
-
-		switch (pkt_type) {
-		case BT_HCI_H4_EVT:
-			buf = bt_buf_get_evt(pkt_data[0], false, K_NO_WAIT);
-			break;
-		case BT_HCI_H4_ACL:
-			buf = bt_buf_get_rx(BT_BUF_ACL_IN, K_NO_WAIT);
-			break;
-		case BT_HCI_H4_ISO:
-			buf = bt_buf_get_rx(BT_BUF_ISO_IN, K_NO_WAIT);
-			break;
-		default:
-			LOG_WRN("Unknown HCI type: 0x%02x", pkt_type);
-			continue;
-		}
-
-		if (!buf) {
-			LOG_ERR("Failed to allocate RX buffer (type 0x%02x)",
-				pkt_type);
-			continue;
-		}
-
-		if (net_buf_tailroom(buf) < pkt_len) {
-			LOG_ERR("RX buffer too small: %u < %u",
-				net_buf_tailroom(buf), pkt_len);
-			net_buf_unref(buf);
-			continue;
-		}
-
-		net_buf_add_mem(buf, pkt_data, pkt_len);
-		data->recv(dev, buf);
 	}
 }
 
